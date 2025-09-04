@@ -1,0 +1,1064 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4b310bdb-c75c-4f8d-adc4-0bdd1a42f754",
+              "name": "targetIp",
+              "value": "={{ $json.body.target }}",
+              "type": "string"
+            },
+            {
+              "id": "5b781854-aed4-4365-a06f-d43daa17b02e",
+              "name": "scanType",
+              "value": "={{ $json.body.scanType }}",
+              "type": "string"
+            },
+            {
+              "id": "8dd26560-1f44-4577-8105-78cc309558bf",
+              "name": "subscanType",
+              "value": "={{ $json.body.subScanType }}",
+              "type": "string"
+            },
+            {
+              "id": "70a54973-8dc4-429d-8570-058e06251f35",
+              "name": "scanId",
+              "value": "={{ $json.body.scanId }}",
+              "type": "string"
+            },
+            {
+              "id": "9543075d-621f-434a-9418-9da3ae5540c7",
+              "name": "startTime",
+              "value": "={{ $json.body.startTime }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -272,
+        1184
+      ],
+      "id": "bd8c00a2-6cdf-421c-8a99-01ff75f7d37a",
+      "name": "Extract Inputs1"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "scan",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -544,
+        1184
+      ],
+      "id": "1a1ba0ae-3970-4344-8b4d-d97f0950ae0c",
+      "name": "Start Scan Trigger",
+      "webhookId": "fcd8cd60-4f8d-475d-9e05-8e766c3b810f"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the raw Nmap JSON\nconst nmapData = $json.nmaprun;\n\n// Defensive checks\nif (!nmapData || !nmapData.host) {\n  return { json: { simplifiedNmapData: { error: \"Invalid or empty Nmap data\" } } };\n}\n\nconst host = Array.isArray(nmapData.host) ? nmapData.host[0] : nmapData.host;\n\n// Extract IP address (IPv4 preferred, fallback to first address)\nlet targetIp = \"Unknown\";\nif (host.address) {\n  if (Array.isArray(host.address)) {\n    const ipv4 = host.address.find(addr => addr.addrtype === \"ipv4\");\n    targetIp = ipv4 ? ipv4.addr : host.address[0].addr;\n  } else {\n    targetIp = host.address.addr || \"Unknown\";\n  }\n}\n\n// Extract scan metadata\nconst scanInfo = {\n  startTime: nmapData.startstr || nmapData.start || new Date().toUTCString(),\n  scannerVersion: nmapData.version || \"Unknown\",\n  scanType: (nmapData.scaninfo && nmapData.scaninfo.type) \n              ? nmapData.scaninfo.type \n              : \"Nmap Scan\"\n};\n\n// Extract open ports safely\nlet openPorts = [];\nif (host.ports && host.ports.port) {\n  const ports = Array.isArray(host.ports.port) ? host.ports.port : [host.ports.port];\n  openPorts = ports\n    .filter(p => p.state && p.state.state === \"open\")\n    .map(p => ({\n      port: p.portid || \"Unknown\",\n      protocol: p.protocol || \"Unknown\",\n      service: p.service ? {\n        name: p.service.name || \"Unknown\",\n        product: p.service.product || \"\",\n        version: p.service.version || \"\",\n        cpe: Array.isArray(p.service.cpe) ? p.service.cpe : (p.service.cpe ? [p.service.cpe] : [])\n      } : {},\n      state: p.state.state || \"Unknown\"\n    }));\n}\n\n// Extract OS details (if available)\nlet osInfo = {};\nif (host.os && host.os.osmatch) {\n  const osMatch = Array.isArray(host.os.osmatch) ? host.os.osmatch[0] : host.os.osmatch;\n  osInfo = {\n    name: osMatch.name || \"Unknown\",\n    accuracy: osMatch.accuracy || \"Unknown\"\n  };\n}\n\nconst simplifiedData = {\n  target: targetIp,\n  scanInfo,\n  openPorts,\n  os: osInfo\n};\n\nreturn { json: { simplifiedNmapData: simplifiedData } };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1296,
+        832
+      ],
+      "id": "ca112fad-dfcd-4dd9-92c9-89ef7b543ec2",
+      "name": "Simplify Nmap Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get Gemini response safely\nconst geminiResponse = $input.first().json;\nlet reportJson = null;\n\nfunction tryParse(text) {\n  try { return JSON.parse(text); } catch { return null; }\n}\n\n// Handle possible formats\nif (geminiResponse?.content?.parts?.[0]?.text) {\n  reportJson = tryParse(geminiResponse.content.parts[0].text);\n} else if (geminiResponse?.text) {\n  reportJson = tryParse(geminiResponse.text);\n} else if (typeof geminiResponse === \"object\") {\n  reportJson = geminiResponse;\n}\n\n// If parsing failed → fallback\nif (!reportJson) {\n  reportJson = {\n    reportTitle: \"Vulnerability Assessment Report\",\n    executiveSummary: \"Report parsing failed, fallback summary.\",\n    scopeOfAssessment: {\n      targetIp: \"Unknown\",\n      scanType: \"Unknown\",\n      scanDateTimeUTC: new Date().toUTCString(),\n      scannerVersion: \"Nmap\"\n    },\n    identifiedServicesAndVulnerabilities: [],\n    remediationRecommendations: [],\n    conclusion: \"Assessment completed with errors.\"\n  };\n}\n\nreturn { json: reportJson };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1856,
+        832
+      ],
+      "id": "dc8d1966-a387-49a7-94a0-2f04c19eb166",
+      "name": "Parse Gemini Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $input.first().json;\n\n// Validate\nif (!report || typeof report !== \"object\") {\n  return { json: { markdownReport: \"# ❌ Error\\nInvalid report structure.\" }};\n}\n\nconst md = [];\n\n// Title\nmd.push(`# 🛡️ ${report.reportTitle || \"Vulnerability Assessment Report\"}\\n`);\n\n// Executive Summary\nmd.push(`## 📋 Executive Summary\\n${report.executiveSummary || \"No summary provided.\"}\\n`);\n\n// Scope\nmd.push(`## 🛰️ Scan Details`);\nif (report.scopeOfAssessment) {\n  md.push(`- **Target IP:** ${report.scopeOfAssessment.targetIp || \"Unknown\"}`);\n  md.push(`- **Scan Type:** ${report.scopeOfAssessment.scanType || \"Unknown\"}`);\n  md.push(`- **Scan Date (UTC):** ${report.scopeOfAssessment.scanDateTimeUTC || \"Unknown\"}`);\n  md.push(`- **Scanner Version:** ${report.scopeOfAssessment.scannerVersion || \"Unknown\"}`);\n}\nmd.push(\"\\n---\");\n\n// Vulnerabilities\nmd.push(`\\n## 🚨 Identified Services & Vulnerabilities`);\nif (report.identifiedServicesAndVulnerabilities?.length > 0) {\n  report.identifiedServicesAndVulnerabilities.forEach(svc => {\n    md.push(`\\n### 🔌 Port ${svc.portId}/${svc.protocol} — ${svc.serviceName}`);\n    md.push(`*Description:* ${svc.commonFunctionDescription || \"No description provided.\"}`);\n\n    if (svc.vulnerabilities?.length > 0) {\n      svc.vulnerabilities.forEach(vuln => {\n        let riskEmoji = {Critical:\"🔴\", High:\"🟠\", Medium:\"🟡\", Low:\"🟢\"}[vuln.riskRating] || \"\";\n        md.push(`\\n#### ⚠️ ${vuln.name}`);\n        md.push(`- **Risk Rating:** ${vuln.riskRating || \"Unknown\"} ${riskEmoji}`);\n        if (vuln.cveId) md.push(`- **CVE:** [${vuln.cveId}](https://nvd.nist.gov/vuln/detail/${vuln.cveId})`);\n        md.push(`- **Details:** ${vuln.description || \"No description\"}`);\n        if (vuln.justification) md.push(`- **Justification:** ${vuln.justification}`);\n      });\n    } else {\n      md.push(`*No vulnerabilities reported for this service.*`);\n    }\n  });\n} else {\n  md.push(\"*No open ports or vulnerabilities detected.*\");\n}\nmd.push(\"\\n---\");\n\n// Recommendations\nmd.push(`\\n## ✅ Remediation Recommendations`);\nif (report.remediationRecommendations?.length > 0) {\n  report.remediationRecommendations.forEach(rec => {\n    let prEmoji = {Critical:\"🔴\", High:\"🟠\", Medium:\"🟡\", Low:\"🟢\"}[rec.priority] || \"\";\n    md.push(`\\n### 🛠️ ${rec.recommendationTitle}`);\n    md.push(`- **Priority:** ${rec.priority} ${prEmoji}`);\n    md.push(`- **Applies To:** ${rec.appliesTo}`);\n    md.push(`- **Steps:**\\n${rec.detailedSteps}`);\n  });\n} else {\n  md.push(\"*No remediation steps provided.*\");\n}\nmd.push(\"\\n---\");\n\n// Conclusion\nmd.push(`\\n## 🏁 Conclusion\\n${report.conclusion || \"Assessment completed.\"}`);\n\nreturn {\n  json: {\n    markdownReport: md.join(\"\\n\"),\n    rawReport: report\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2064,
+        832
+      ],
+      "id": "4e7c6e78-1c08-4cf0-9a3a-ac5a9623077f",
+      "name": "Generate Markdown Report"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e6d275af-6697-4f24-8358-63fa951f00aa",
+              "name": "xml",
+              "value": "={{ $json.stdout }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        752,
+        832
+      ],
+      "id": "0414f7e5-47ed-43fa-b2d8-56c856368583",
+      "name": "Edit Fields1"
+    },
+    {
+      "parameters": {
+        "dataPropertyName": "xml",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        1024,
+        832
+      ],
+      "id": "599e49d3-b64f-4651-8b2a-09f0f085b242",
+      "name": "Parse Nmap XML (XML Node)"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-flash",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an expert cybersecurity analyst. Generate a professional vulnerability assessment report in valid JSON format ONLY, based on the provided Nmap scan data.\n\nNmap Scan Data:\njson\n{{ JSON.stringify($json.simplifiedNmapData, null, 2) }}\n\nRequired JSON Format:\n{\n  \"reportTitle\": \"Automated Network Vulnerability Assessment Report\",\n  \"executiveSummary\": \"High-level summary of overall findings\",\n  \"scopeOfAssessment\": {\n    \"targetIp\": \"{{ $('Extract Inputs1').item.json.targetIp }}\",\n    \"scanType\": \"{{ $json.simplifiedNmapData.scanInfo.scanType }}\",\n    \"scanDateTimeUTC\": \"{{ $json.simplifiedNmapData.scanInfo.startTime }}\",\n    \"scannerVersion\": \"Nmap {{ $json.simplifiedNmapData.scanInfo.scannerVersion }}\"\n  },\n  \"identifiedServicesAndVulnerabilities\": [\n    {\n      \"portId\": \"number\",\n      \"protocol\": \"string\",\n      \"serviceName\": \"string\",\n      \"commonFunctionDescription\": \"string\",\n      \"vulnerabilities\": [\n        {\n          \"name\": \"string\",\n          \"cveId\": \"string | null\",\n          \"description\": \"string\",\n          \"riskRating\": \"Critical | High | Medium | Low\",\n          \"justification\": \"string\"\n        }\n      ]\n    }\n  ],\n  \"remediationRecommendations\": [\n    {\n      \"appliesTo\": \"string\",\n      \"priority\": \"Critical | High | Medium | Low\",\n      \"recommendationTitle\": \"string\",\n      \"detailedSteps\": \"string\"\n    }\n  ],\n  \"conclusion\": \"string\"\n}\n\n⚠️ Important:\n- Do not include placeholder fields like \"Product\".\n- Only include ports and vulnerabilities with meaningful details.\n- Be concise but professional.\n- Return ONLY the JSON object, no text outside JSON.\n"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        1504,
+        832
+      ],
+      "id": "f5225b5e-1f98-47c6-832d-b6cf56c8a39f",
+      "name": "Message a model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "39oroOASAUSMPbDD",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "387c0fe0-e9be-46da-a14a-ee81cc671f94",
+              "name": "markdownReport",
+              "value": "={{ $json.markdownReport }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3104,
+        992
+      ],
+      "id": "0ef7ce50-8fd6-4935-a4e3-d45caefc90ab",
+      "name": "Final Report1"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec kali nmap {{ $json.targetIp }} {{ $json.subscanType === \"default\" ? \"\" : $json.subscanType }} -oX /root/nmap_scan_results.xml\n"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        144,
+        832
+      ],
+      "id": "6cf0ee6e-b6c8-4dff-b103-2612d773828a",
+      "name": "Run Nmap Scan1"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec kali cat /root/nmap_scan_results.xml"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        432,
+        832
+      ],
+      "id": "15051140-b6a6-4339-b08e-46b8cae67432",
+      "name": "Read Nmap XML Output1"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        3520,
+        992
+      ],
+      "id": "dcebafa0-452d-43e3-87c0-a60d64ead17e",
+      "name": "Respond to Webhook1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5000/api/scans/complete",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "scanId",
+              "value": "={{ $('Extract Inputs1').item.json.scanId }}"
+            },
+            {
+              "name": "markdownReport",
+              "value": "={{ $json.markdownReport }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        3280,
+        992
+      ],
+      "id": "f54de823-d0b4-4961-a82b-00227086c3de",
+      "name": "Send Results to Backend1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg1",
+              "name": "configId",
+              "value": "={{ $json.subScanType === 'Full and Fast' ? 'daba56c8-73ec-11df-a475-002264764cea' : $json.subScanType === 'Full and Very Deep' ? '741d6f16-6c34-11e1-861e-406186ea4fc5' : $json.subScanType === 'Full and Very Deep Ultimate' ? '6d773e7e-57a0-11e1-9a26-406186ea4fc5' : $json.subScanType === 'Host Discovery' ? '8715c877-47a0-438d-98a3-27c7a6ab2196' : $json.subScanType === 'System Discovery' ? '2d3f051c-55ba-11e3-bf43-406186ea4fc5' : 'daba56c8-73ec-11df-a475-002264764cea' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        96,
+        1280
+      ],
+      "id": "093b7d53-566f-4602-ae7c-644e9f9e132d",
+      "name": "Map OpenVAS Config"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec openvas omp -u admin -w admin --xml \"<create_target><name>Target_{{ $('Extract Inputs1').item.json.targetIp }}</name><hosts>{{ $('Extract Inputs1').item.json.targetIp }}</hosts></create_target>\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "name": "Create Target",
+      "typeVersion": 1,
+      "position": [
+        464,
+        1520
+      ],
+      "id": "549be7d0-8079-438c-8c4c-2a2ab2199efc"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec openvas omp -u admin -w admin --xml \"<create_task><name>Task_{{ $('Extract Inputs1').item.json.targetIp }}</name><config id='{{ $('Map OpenVAS Config').item.json.configId }}'/><target id='{{ $json.targetId }}'/></create_task>\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "name": "Create Task",
+      "typeVersion": 1,
+      "position": [
+        768,
+        1264
+      ],
+      "id": "ea37e50c-0fc3-4a39-b118-c26f26795b26"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec openvas omp -u admin -w admin --xml \"<start_task task_id='{{ $json.taskId }}'/>\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "name": "Start Task",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        1264
+      ],
+      "id": "a9f84b41-6968-4573-8758-16e84064aeee"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec openvas omp -u admin -w admin --xml \"<get_reports report_id='{{ $('Extract Report ID2').item.json.reportId }}' details='1' format_id='a994b278-1f62-11e1-96ac-406186ea4fc5'/>\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "name": "Fetch Report XML",
+      "typeVersion": 1,
+      "position": [
+        1872,
+        1248
+      ],
+      "id": "e9a5c31a-9806-4750-afb4-c1fa9f141261"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract targetId\nconst xml = $json.stdout;\nconst match = xml.match(/id=\\\"([^\\\"]+)\\\"/);\nreturn { json: { targetId: match ? match[1] : null, targetIp: $json.targetIp, configId: $json.configId, subscanType: $json.subscanType } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "name": "Extract Target ID2",
+      "typeVersion": 2,
+      "position": [
+        480,
+        1744
+      ],
+      "id": "e9226a35-0f48-4af6-913d-a036cb74f2b1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract taskId\nconst xml = $json.stdout;\nconst match = xml.match(/id=\\\"([^\\\"]+)\\\"/);\nreturn { json: { taskId: match ? match[1] : null, targetIp: $json.targetIp, configId: $json.configId, subscanType: $json.subscanType } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "name": "Extract Task ID2",
+      "typeVersion": 2,
+      "position": [
+        768,
+        1520
+      ],
+      "id": "a1d3cfe2-2008-4c7f-b1e2-60d6590f4377"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract reportId\nconst xml = $json.stdout;\nconst match = xml.match(/<report_id>([^<]+)<\\/report_id>/);\nreturn { json: { reportId: match ? match[1] : null, taskId: $json.taskId, targetIp: $json.targetIp, configId: $json.configId, subscanType: $json.subscanType } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "name": "Extract Report ID2",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        1504
+      ],
+      "id": "bacc4455-42aa-4ade-a7ee-3bac58729d20"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec openvas omp -u admin -w admin --xml \"<get_tasks task_id='{{ $('Extract Task ID2').item.json.taskId }}'/>\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "name": "Check Task Status2",
+      "typeVersion": 1,
+      "position": [
+        1312,
+        1264
+      ],
+      "id": "f6afdaa3-39d1-411a-8ed3-d937c1782631"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse OMP XML response to extract <status>\nconst xml = $json.stdout || \"\";\nconst match = xml.match(/<status>([^<]+)<\\/status>/);\n\nreturn {\n  json: {\n    status: match ? match[1] : \"Unknown\",\n    taskId: $json.taskId,\n    reportId: $json.reportId,\n    targetIp: $json.targetIp,\n    configId: $json.configId,\n    subscanType: $json.subscanType\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1504,
+        1264
+      ],
+      "id": "7da7e2b8-5628-499e-8353-16edf8d0a449",
+      "name": "Extract Status"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4ca1afc4-2559-492c-81ca-66f6f911279a",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "Done",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1664,
+        1264
+      ],
+      "id": "70248002-c9ab-4c18-a50b-60e705ab133d",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "dataPropertyName": "stdout",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        2064,
+        1248
+      ],
+      "id": "4faba524-4903-45c1-a566-1eba7bc5222b",
+      "name": "XML"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the raw OpenVAS JSON\nconst rawReport = $json;\n\n// Normalize helpers\nfunction normalizeArray(val) {\n  return Array.isArray(val) ? val : (val ? [val] : []);\n}\n\n// Extract results (vulnerabilities)\nconst results = normalizeArray(\n  rawReport?.get_reports_response?.report?.report?.results?.result\n);\n\n// Extract ports\nconst ports = normalizeArray(\n  rawReport?.get_reports_response?.report?.report?.ports?.port\n);\n\n// Extract host(s)\nlet hosts = new Set();\nresults.forEach(r => {\n  if (r.host?._) hosts.add(r.host._);\n});\nports.forEach(p => {\n  if (p.host) hosts.add(p.host);\n});\n\nconst hostList = Array.from(hosts);\nconst primaryHost = hostList[0] || \"Unknown Host\";\n\n// Simplify vulnerabilities\nconst simplifiedVulns = results.map(r => ({\n  id: r.id,\n  name: r.name,\n  host: r.host?._ || primaryHost,\n  port: r.port || \"N/A\",\n  threat: r.threat || \"Unknown\",\n  severity: r.severity || \"Unknown\",\n  cve: r.nvt?.cve ? r.nvt.cve.split(\",\").map(c => c.trim()) : [],\n  cvss: r.nvt?.cvss_base || \"N/A\",\n  description: r.description || \"No description provided.\",\n  solution: r.nvt?.solution || (\n    r.nvt?.tags?.match(/solution=([^|]*)/)?.[1] || \"Not Provided\"\n  )\n}));\n\n// Simplify ports\nconst simplifiedPorts = ports.map(p => ({\n  port: p._ || \"Unknown\",\n  host: p.host || primaryHost,\n  threat: p.threat || \"Unknown\"\n}));\n\nreturn {\n  json: {\n    hosts: hostList,\n    primaryHost,\n    openPorts: simplifiedPorts,\n    vulnerabilities: simplifiedVulns\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        1248
+      ],
+      "id": "a7059bb5-517f-48f5-8ef9-56d3d18cd49b",
+      "name": "Simplify scan data"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-pro",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-pro"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an expert cybersecurity analyst. Generate a professional vulnerability assessment report in valid JSON format ONLY, based on the provided OpenVAS scan data.\n\nOpenVAS Scan Data:\njson\n{{ JSON.stringify($json.simplifiedOpenVASData, null, 2) }}\n\nRequired JSON Format:\n{\n  \"reportTitle\": \"Automated OpenVAS Vulnerability Assessment Report\",\n  \"executiveSummary\": \"High-level summary of overall findings\",\n  \"scopeOfAssessment\": {\n    \"targetIp\": \"{{ $json.simplifiedOpenVASData.target }}\",\n    \"scanType\": \"{{ $json.simplifiedOpenVASData.scanInfo.scanType }}\",\n    \"scanDateTimeUTC\": \"{{ $json.simplifiedOpenVASData.scanInfo.startTime }}\",\n    \"scannerVersion\": \"OpenVAS {{ $json.simplifiedOpenVASData.scanInfo.scannerVersion }}\"\n  },\n  \"identifiedServicesAndVulnerabilities\": [\n    {\n      \"portId\": \"number\",\n      \"protocol\": \"string\",\n      \"serviceName\": \"string\",\n      \"commonFunctionDescription\": \"string\",\n      \"vulnerabilities\": [\n        {\n          \"name\": \"string\",\n          \"cveId\": \"string | null\",\n          \"description\": \"string\",\n          \"riskRating\": \"Critical | High | Medium | Low\",\n          \"justification\": \"string\"\n        }\n      ]\n    }\n  ],\n  \"remediationRecommendations\": [\n    {\n      \"appliesTo\": \"string\",\n      \"priority\": \"Critical | High | Medium | Low\",\n      \"recommendationTitle\": \"string\",\n      \"detailedSteps\": \"string\"\n    }\n  ],\n  \"conclusion\": \"string\"\n}\n\n⚠️ Important:\n- Base the report ONLY on the OpenVAS findings.\n- Include CVEs, risk levels, and concise descriptions.\n- Skip empty/unknown fields.\n- Be professional and structured.\n- Return ONLY the JSON object, no extra commentary.\n"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        2416,
+        1248
+      ],
+      "id": "bdf49d11-d7a8-40e2-b325-cdd787357e19",
+      "name": "Message a model2",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "39oroOASAUSMPbDD",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.scanType }}",
+                    "rightValue": "nmap",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "1a6fef31-eee0-414f-987f-a161e97481eb"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "119c8967-72c3-4606-8a4d-c861cd6d1c9a",
+                    "leftValue": "={{ $json.scanType }}",
+                    "rightValue": "openvas",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -64,
+        1184
+      ],
+      "id": "4e664de4-013f-44bb-b63b-4a14bb8d3974",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get Gemini response safely\nconst geminiResponse = $input.first().json;\nlet reportJson = null;\n\nfunction tryParse(text) {\n  try { return JSON.parse(text); } catch { return null; }\n}\n\n// Handle multiple response formats\nif (geminiResponse?.content?.parts?.[0]?.text) {\n  reportJson = tryParse(geminiResponse.content.parts[0].text);\n} else if (geminiResponse?.text) {\n  reportJson = tryParse(geminiResponse.text);\n} else if (typeof geminiResponse === \"object\") {\n  reportJson = geminiResponse;\n}\n\n// Fallback structure if parsing fails\nif (!reportJson) {\n  reportJson = {\n    reportTitle: \"OpenVAS Vulnerability Assessment Report\",\n    executiveSummary: \"Report parsing failed, fallback summary.\",\n    scopeOfAssessment: {\n      targetIp: \"Unknown\",\n      scanType: \"OpenVAS Scan\",\n      scanDateTimeUTC: new Date().toUTCString(),\n      scannerVersion: \"OpenVAS\"\n    },\n    identifiedServicesAndVulnerabilities: [],\n    remediationRecommendations: [],\n    conclusion: \"Assessment completed with errors.\"\n  };\n}\n\nreturn { json: reportJson };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2736,
+        1248
+      ],
+      "id": "83eafe50-145d-4470-8afb-3824e9b64041",
+      "name": "Parse gemini response"
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $input.first().json;\n\n// Validate\nif (!report || typeof report !== \"object\") {\n  return { json: { markdownReport: \"# ❌ Error\\nInvalid report structure.\" }};\n}\n\nconst md = [];\n\n// Title\nmd.push(`# 🛡️ ${report.reportTitle || \"OpenVAS Vulnerability Assessment Report\"}\\n`);\n\n// Executive Summary\nmd.push(`## 📋 Executive Summary\\n${report.executiveSummary || \"No summary provided.\"}\\n`);\n\n// Scope\nmd.push(`## 🛰️ Scan Details`);\nif (report.scopeOfAssessment) {\n  md.push(`- **Target IP:** ${report.scopeOfAssessment.targetIp || \"Unknown\"}`);\n  md.push(`- **Scan Type:** ${report.scopeOfAssessment.scanType || \"Unknown\"}`);\n  md.push(`- **Scan Date (UTC):** ${report.scopeOfAssessment.scanDateTimeUTC || \"Unknown\"}`);\n  md.push(`- **Scanner Version:** ${report.scopeOfAssessment.scannerVersion || \"Unknown\"}`);\n}\nmd.push(\"\\n---\");\n\n// Vulnerabilities\nmd.push(`\\n## 🚨 Identified Services & Vulnerabilities`);\nif (report.identifiedServicesAndVulnerabilities?.length > 0) {\n  report.identifiedServicesAndVulnerabilities.forEach(svc => {\n    md.push(`\\n### 🔌 Port ${svc.portId}/${svc.protocol} — ${svc.serviceName}`);\n    md.push(`*Description:* ${svc.commonFunctionDescription || \"No description provided.\"}`);\n\n    if (svc.vulnerabilities?.length > 0) {\n      svc.vulnerabilities.forEach(vuln => {\n        let riskEmoji = {Critical:\"🔴\", High:\"🟠\", Medium:\"🟡\", Low:\"🟢\"}[vuln.riskRating] || \"\";\n        md.push(`\\n#### ⚠️ ${vuln.name}`);\n        md.push(`- **Risk Rating:** ${vuln.riskRating || \"Unknown\"} ${riskEmoji}`);\n        if (vuln.cveId) md.push(`- **CVE:** [${vuln.cveId}](https://nvd.nist.gov/vuln/detail/${vuln.cveId})`);\n        md.push(`- **Details:** ${vuln.description || \"No description\"}`);\n        if (vuln.justification) md.push(`- **Justification:** ${vuln.justification}`);\n      });\n    } else {\n      md.push(`*No vulnerabilities reported for this service.*`);\n    }\n  });\n} else {\n  md.push(\"*No open ports or vulnerabilities detected.*\");\n}\nmd.push(\"\\n---\");\n\n// Recommendations\nmd.push(`\\n## ✅ Remediation Recommendations`);\nif (report.remediationRecommendations?.length > 0) {\n  report.remediationRecommendations.forEach(rec => {\n    let prEmoji = {Critical:\"🔴\", High:\"🟠\", Medium:\"🟡\", Low:\"🟢\"}[rec.priority] || \"\";\n    md.push(`\\n### 🛠️ ${rec.recommendationTitle}`);\n    md.push(`- **Priority:** ${rec.priority} ${prEmoji}`);\n    md.push(`- **Applies To:** ${rec.appliesTo}`);\n    md.push(`- **Steps:**\\n${rec.detailedSteps}`);\n  });\n} else {\n  md.push(\"*No remediation steps provided.*\");\n}\nmd.push(\"\\n---\");\n\n// Conclusion\nmd.push(`\\n## 🏁 Conclusion\\n${report.conclusion || \"Assessment completed.\"}`);\n\nreturn {\n  json: {\n    markdownReport: md.join(\"\\n\"),\n    rawReport: report\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2944,
+        1248
+      ],
+      "id": "ec1570f4-493c-4efc-9a39-88b4603b764c",
+      "name": "Generate markdown report"
+    },
+    {
+      "parameters": {
+        "amount": 15
+      },
+      "type": "n8n-nodes-base.wait",
+      "name": "Wait 15s",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        1488
+      ],
+      "id": "bc03f527-0243-4ecd-8315-258dda81a365",
+      "webhookId": "b8756acc-b9d9-4801-86a6-feb1f14f8ccf"
+    },
+    {
+      "parameters": {
+        "command": "=docker exec openvas omp -u admin -w admin --xml \"<get_targets/>\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "name": "Get Targets",
+      "typeVersion": 1,
+      "position": [
+        96,
+        1504
+      ],
+      "id": "aa596e1b-36b7-49df-bc90-baba0eda7416"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract existing targetId for the given IP\nconst xml = $json.stdout || \"\";\nconst targetIp = $json.targetIp || $('Extract Inputs1').item.json.targetIp;\n\nconst regex = new RegExp(`<target id=\\\"([^\\\"]+)\\\">[\\\\s\\\\S]*?<hosts>${targetIp}<\\\\/hosts>`, \"m\");\nconst match = xml.match(regex);\n\nreturn {\n  json: {\n    targetId: match ? match[1] : null,\n    targetIp,\n    configId: $json.configId,\n    subscanType: $json.subscanType\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "name": "Extract Target from GetTargets",
+      "typeVersion": 2,
+      "position": [
+        112,
+        1728
+      ],
+      "id": "fafc39fb-184e-454d-a919-a01f28c37f23"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a83329cb-14d5-4d39-a720-a6476081113f",
+              "leftValue": "={{ $json.targetId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        1280
+      ],
+      "id": "549f727d-2f86-402f-9b5f-2594e01044cc",
+      "name": "If"
+    }
+  ],
+  "connections": {
+    "Extract Inputs1": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Scan Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract Inputs1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simplify Nmap Data": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Gemini Response": {
+      "main": [
+        [
+          {
+            "node": "Generate Markdown Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Markdown Report": {
+      "main": [
+        [
+          {
+            "node": "Final Report1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields1": {
+      "main": [
+        [
+          {
+            "node": "Parse Nmap XML (XML Node)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Nmap XML (XML Node)": {
+      "main": [
+        [
+          {
+            "node": "Simplify Nmap Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Parse Gemini Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Report1": {
+      "main": [
+        [
+          {
+            "node": "Send Results to Backend1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Nmap Scan1": {
+      "main": [
+        [
+          {
+            "node": "Read Nmap XML Output1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Nmap XML Output1": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Results to Backend1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map OpenVAS Config": {
+      "main": [
+        [
+          {
+            "node": "Get Targets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Target": {
+      "main": [
+        [
+          {
+            "node": "Extract Target ID2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Task": {
+      "main": [
+        [
+          {
+            "node": "Extract Task ID2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Task": {
+      "main": [
+        [
+          {
+            "node": "Extract Report ID2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Report XML": {
+      "main": [
+        [
+          {
+            "node": "XML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Target ID2": {
+      "main": [
+        [
+          {
+            "node": "Create Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Task ID2": {
+      "main": [
+        [
+          {
+            "node": "Start Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Report ID2": {
+      "main": [
+        [
+          {
+            "node": "Check Task Status2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Task Status2": {
+      "main": [
+        [
+          {
+            "node": "Extract Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Status": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Fetch Report XML",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "XML": {
+      "main": [
+        [
+          {
+            "node": "Simplify scan data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simplify scan data": {
+      "main": [
+        [
+          {
+            "node": "Message a model2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model2": {
+      "main": [
+        [
+          {
+            "node": "Parse gemini response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Run Nmap Scan1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Map OpenVAS Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse gemini response": {
+      "main": [
+        [
+          {
+            "node": "Generate markdown report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate markdown report": {
+      "main": [
+        [
+          {
+            "node": "Final Report1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 15s": {
+      "main": [
+        [
+          {
+            "node": "Check Task Status2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Targets": {
+      "main": [
+        [
+          {
+            "node": "Extract Target from GetTargets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Target from GetTargets": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Create Task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e9f3c690aec105243611358ee5d0405484d8960da3bab5ce6737b9decf16a4df"
+  }
+}
